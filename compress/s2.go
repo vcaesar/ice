@@ -29,5 +29,24 @@ func S2Decompress(dst, src []byte) ([]byte, error) {
 
 // S2Compress compresses a block using s2 algorithm.
 func S2Compress(dst, src []byte) ([]byte, error) {
+	//nolint:staticcheck // SA1019: the default until segments move off s2; see S2SnappyCompress.
 	return s2c.EncodeBetter(dst, src), nil
+}
+
+// S2SnappyCompress is S2Compress without s2's deprecated encoders, and
+// S2Decompress reads its blocks. Snappy is a subset of s2 whose copies stop
+// at 64 bytes, so it folds long runs of them into s2 repeats.
+func S2SnappyCompress(dst, src []byte) ([]byte, error) {
+	if len(src) > s2c.MaxBlockSize {
+		return nil, s2c.ErrTooLarge
+	}
+	if block := encodePeriodic(dst, src); block != nil {
+		return block, nil
+	}
+	block := s2c.EncodeSnappyBetter(dst, src)
+	const compactRatio = 8 // blocks this small are mostly copies
+	if len(block) <= len(src)/compactRatio || len(block) < len(src) && hasLongCopies(block) {
+		block = compactRepeats(block)
+	}
+	return block, nil
 }

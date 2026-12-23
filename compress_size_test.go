@@ -42,6 +42,9 @@ func TestCompressSize(t *testing.T) {
 		t.Skip("ICE_SIZE_CORPUS not set")
 	}
 	algo := os.Getenv("ICE_SIZE_ALGO")
+	if algo == "" {
+		algo = "s2"
+	}
 	prevAlgo, prevZSTD, prevMinLZ := compress.Algorithm, compress.ZSTDCompressionLevel, compress.MinLZCompressionLevel
 	t.Cleanup(func() {
 		compress.Algorithm, compress.ZSTDCompressionLevel, compress.MinLZCompressionLevel = prevAlgo, prevZSTD, prevMinLZ
@@ -97,7 +100,7 @@ func TestCompressSize(t *testing.T) {
 
 // sizeCorpus turns every 30-line chunk of the .go/.md files under dirs into
 // a document with _id, path (keyword, doc values) and body (text, stored).
-func sizeCorpus(t *testing.T, dirs []string) (docs []segment.Document, raw int) {
+func sizeCorpus(t testing.TB, dirs []string) (docs []segment.Document, raw int) {
 	t.Helper()
 	for _, dir := range dirs {
 		root, err := os.OpenRoot(dir)
@@ -109,7 +112,7 @@ func sizeCorpus(t *testing.T, dirs []string) (docs []segment.Document, raw int) 
 			if err != nil {
 				return err
 			}
-			if d.IsDir() && (d.Name() == ".git" || d.Name() == "tmp") {
+			if d.IsDir() && (d.Name() == ".git" || d.Name() == ".codg" || d.Name() == "tmp" || d.Name() == "test0") {
 				return filepath.SkipDir
 			}
 			if ext := filepath.Ext(path); d.IsDir() || (ext != ".go" && ext != ".md") {
@@ -135,6 +138,9 @@ func sizeCorpus(t *testing.T, dirs []string) (docs []segment.Document, raw int) 
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+	if len(docs) == 0 {
+		t.Skip("ICE_SIZE_CORPUS contains no .go or .md files")
 	}
 	return docs, raw
 }

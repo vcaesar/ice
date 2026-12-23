@@ -100,6 +100,7 @@ var benchAlgorithms = []struct {
 }{
 	{"snappy", SnappyCompress, SnappyDecompress},
 	{"s2", S2Compress, S2Decompress},
+	{"s2snappy", S2SnappyCompress, S2Decompress},
 	// the zstd encoder is built once, so only ZSTDCompressionLevel applies
 	{"zstd", func(d, s []byte) ([]byte, error) { return ZSTDCompress(d, s, ZSTDCompressionLevel) }, ZSTDDecompress},
 	{"minlz1", func(d, s []byte) ([]byte, error) { return MinLZCompress(d, s, 1) }, MinLZDecompress},

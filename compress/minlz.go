@@ -14,19 +14,42 @@
 
 package compress
 
-import "github.com/minio/minlz"
+import (
+	"github.com/klauspost/compress/s2"
+	"github.com/minio/minlz"
+)
 
-// MinLZCompressionLevel is minlz.LevelSuperFast, LevelFastest, LevelBalanced
-// or LevelSmallest.
+// MinLZCompressionLevel is the block compression level passed to minlz.Encode.
 var MinLZCompressionLevel = minlz.LevelBalanced
 
-// MinLZDecompress decompresses a block using minlz algorithm.
+// MinLZDecompress decompresses a minlz, s2 or snappy block. Minlz blocks
+// start with a 0 byte, which only an empty s2 block does.
 func MinLZDecompress(dst, src []byte) ([]byte, error) {
+	if len(src) > 0 && src[0] != 0 {
+		// on failure minlz.Decode below reports its own error
+		if n, err := s2.DecodedLen(src); err == nil && n <= s2.MaxBlockSize && n/repeatRatio >= len(src) {
+			if out, err := decodeRepeats(dst, src); err == nil {
+				return out, nil
+			}
+		}
+	}
+
 	return minlz.Decode(dst, src)
 }
 
-// MinLZCompress compresses a block (up to minlz.MaxBlockSize) using minlz
-// algorithm.
+// MinLZCompress compresses a block using minlz algorithm, or s2 when the
+// block is over minlz.MaxBlockSize; MinLZDecompress reads both.
 func MinLZCompress(dst, src []byte, level int) ([]byte, error) {
+	if len(src) > minlz.MaxBlockSize {
+		if len(src) > s2.MaxBlockSize {
+			return nil, minlz.ErrTooLarge
+		}
+		// Validate the level even when bypassing minlz.Encode.
+		if err := minlz.WriterLevel(level)(new(minlz.Writer)); err != nil {
+			return nil, err
+		}
+		return S2Compress(dst, src)
+	}
+
 	return minlz.Encode(dst, src, level)
 }
