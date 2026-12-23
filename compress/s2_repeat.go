@@ -15,7 +15,10 @@
 package compress
 
 import (
+	"bytes"
 	"encoding/binary"
+	"math"
+	"slices"
 
 	s2c "github.com/klauspost/compress/s2"
 )
@@ -48,7 +51,104 @@ const (
 	copyMinLength  = 4 // added to copy1 and repeat lengths
 	lenByteBias    = literalInline - 1
 	repeatByteBias = repeatInline - 1
+
+	maxSnappyCopy = 64
+	repeat1Base   = copyMinLength + copyMinLength
+	repeat2Base   = copyMinLength + 1<<8
+	repeat3Base   = copyMinLength + 1<<16
+	maxRepeat     = repeat3Base + 1<<24 - 1
 )
+
+// encodePeriodic handles whole postings chunks made of one short pattern.
+// Write a literal, a copy to establish the offset, and a single repeat.
+func encodePeriodic(dst, src []byte) []byte {
+	const probe = 8
+	if len(src) < literalInline+copyMinLength+maxSnappyCopy || len(src) > maxRepeat {
+		return nil
+	}
+	period := bytes.Index(src[1:literalInline+probe], src[:probe]) + 1
+	if period <= 0 || period > literalInline || !bytes.Equal(src[period:], src[:len(src)-period]) {
+		return nil
+	}
+	const overhead = binary.MaxVarintLen32 + 1 + copy1Size + copy1Size + 3
+	dst = binary.AppendUvarint(slices.Grow(dst[:0], period+overhead), uint64(len(src)))
+	dst = append(dst, (byte(period)-1)<<tagBits)
+	dst = append(dst, src[:period]...)
+	dst = append(dst, tagCopy1, byte(period))
+	return appendRepeat(dst, len(src)-period-copyMinLength)
+}
+
+// hasLongCopies looks for the two tags in a row that EncodeSnappyBetter
+// splits a long match into: 60-byte copies up to 64 KiB back, 64-byte ones
+// further. It scans instead of parsing, so a false positive only costs time.
+func hasLongCopies(block []byte) bool {
+	return hasTagPair(block, tagCopy2|(60-1)<<tagBits, copy2Size) ||
+		hasTagPair(block, tagCopy4|(maxSnappyCopy-1)<<tagBits, copy4Size)
+}
+
+// hasTagPair reports whether block holds tag twice, size bytes apart.
+func hasTagPair(block []byte, tag byte, size int) bool {
+	for len(block) > size {
+		i := bytes.IndexByte(block[:len(block)-size], tag)
+		if i < 0 {
+			return false
+		}
+		if block[i+size] == tag {
+			return true
+		}
+		block = block[i+1:]
+	}
+	return false
+}
+
+// compactRepeats works in place on a freshly encoded Snappy block. Keep
+// the first copy to set the offset, then replace consecutive copies at
+// that offset with one S2 repeat. Folding only runs longer than a single
+// Snappy copy ensures the output never overtakes the input.
+func compactRepeats(block []byte) []byte {
+	_, pos := binary.Uvarint(block)
+	dst, start := block[:0], 0
+	for pos < len(block) {
+		if block[pos]&tagMask == tagLiteral {
+			next, n, _ := readLiteral(block, pos)
+			pos = next + n
+			continue
+		}
+		first, _, offset, _ := readCopy(block, pos, 0)
+		pos = first
+		n := 0
+		for pos < len(block) && block[pos]&tagMask != tagLiteral {
+			next, length, off, _ := readCopy(block, pos, 0)
+			if off != offset || n+length > maxRepeat {
+				break
+			}
+			n += length
+			pos = next
+		}
+		if n <= maxSnappyCopy {
+			continue
+		}
+		dst = append(dst, block[start:first]...)
+		dst = appendRepeat(dst, n)
+		start = pos
+	}
+	return append(dst, block[start:]...)
+}
+
+// appendRepeat reuses the previous offset for repeat1Base <= n <= maxRepeat.
+func appendRepeat(dst []byte, n int) []byte {
+	if n < repeat2Base {
+		return append(dst, tagCopy1|5<<tagBits, 0, byte((n-repeat1Base)&math.MaxUint8))
+	}
+	if n < repeat3Base {
+		dst = append(dst, tagCopy1|6<<tagBits, 0)
+		return binary.LittleEndian.AppendUint16(dst, uint16((n-repeat2Base)&math.MaxUint16))
+	}
+	n -= repeat3Base
+	dst = append(dst, tagCopy1|7<<tagBits, 0)
+	dst = binary.LittleEndian.AppendUint16(dst, uint16(n&math.MaxUint16))
+	return append(dst, byte(n>>16&math.MaxUint8))
+}
 
 // decodeRepeats is s2c.Decode, block format with s2's repeat offsets,
 // that expands an overlapping copy by doubling the span it copies.
@@ -104,7 +204,7 @@ func readLiteral(src []byte, s int) (next, length int, ok bool) {
 		s += n
 	}
 	length = x + 1
-	return s, length, length <= len(src)-s
+	return s, length, length > 0 && length <= len(src)-s
 }
 
 // readCopy reads the copy element tagged at src[s], given the offset of
