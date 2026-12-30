@@ -39,9 +39,9 @@ func cvcBadCompression(t *testing.T) {
 	useCompression(t, math.MaxInt)
 }
 
-func cvcFileData(t *testing.T, contents []byte) (*segment.Data, string) {
+func cvcFileData(t *testing.T, contents []byte) (data *segment.Data, path string) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "data")
+	path = filepath.Join(t.TempDir(), "data")
 	if err := os.WriteFile(path, contents, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -50,11 +50,11 @@ func cvcFileData(t *testing.T, contents []byte) (*segment.Data, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := f.Close(); err != nil {
-			t.Error(err)
+		if closeErr := f.Close(); closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
-	data, err := segment.NewDataFile(f)
+	data, err = segment.NewDataFile(f)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +328,7 @@ func TestCVC_IntDecoderEmptyChunk(t *testing.T) {
 			continue
 		}
 		v, err := d.readUvarint()
-		if err != nil || v != uint64(chunk)+1 {
+		if err != nil || v != uint64(chunk)+1 { // #nosec G115 -- small chunk numbers.
 			t.Fatalf("chunk %d value %d: %v", chunk, v, err)
 		}
 	}
@@ -345,7 +345,7 @@ func TestCVC_IntDecoderCorruptChunks(t *testing.T) {
 		{"s2 fixed", true, append([]byte{chunkS2Fixed}, garbage...)},
 		{"legacy", false, garbage},
 	} {
-		raw := append([]byte{0, 1, byte(len(tc.chunk))}, tc.chunk...)
+		raw := append([]byte{0, 1, byte(len(tc.chunk))}, tc.chunk...) // #nosec G115 -- a few bytes.
 		d, err := newChunkedIntDecoder(segment.NewDataBytes(raw), 1, nil, false, tc.compact)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
@@ -363,7 +363,7 @@ func TestCVC_SearchVectorsCancelled(t *testing.T) {
 	)
 	query := []float32{1, 0}
 
-	// cancelled while skipping document 0: caught before document 1
+	// canceled while skipping document 0: caught before document 1
 	ctx, cancel := context.WithCancel(context.Background())
 	_, err := s.SearchVectors(ctx, "vector", query, 1, vec.DotProduct, func(uint64) bool {
 		cancel()
@@ -373,7 +373,7 @@ func TestCVC_SearchVectorsCancelled(t *testing.T) {
 		t.Fatalf("loop cancel error %v", err)
 	}
 
-	// cancelled after accepting document 0: caught visiting its fields
+	// canceled after accepting document 0: caught visiting its fields
 	ctx, cancel = context.WithCancel(context.Background())
 	_, err = s.SearchVectors(ctx, "vector", query, 1, vec.DotProduct, func(uint64) bool {
 		cancel()

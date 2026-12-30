@@ -225,14 +225,14 @@ func TestCVS_SegmentAccessors(t *testing.T) {
 	if want := crc32.ChecksumIEEE(b[:len(b)-crcWidth]); s.CRC() != want {
 		t.Fatalf("crc %x, want %x", s.CRC(), want)
 	}
-	dataLen := uint64(len(b) - footerLen)
+	dataLen := uint64(len(b) - footerLen) // #nosec G115 -- a segment is longer than its footer.
 	if s.StoredIndexOffset() == 0 || s.StoredIndexOffset() > s.FieldsIndexOffset() ||
 		s.DocValueOffset() >= s.FieldsIndexOffset() || s.FieldsIndexOffset() >= dataLen {
 		t.Fatalf("offsets stored %d dv %d fields %d of %d", s.StoredIndexOffset(),
 			s.DocValueOffset(), s.FieldsIndexOffset(), dataLen)
 	}
 	lo, hi := s.Timestamp()
-	if uint64(lo) != s.DocTimeMin() || uint64(hi) != s.DocTimeMax() {
+	if uint64(lo) != s.DocTimeMin() || uint64(hi) != s.DocTimeMax() { // #nosec G115 -- the same bits, as New.
 		t.Fatalf("timestamp %d-%d, footer %d-%d", lo, hi, s.DocTimeMin(), s.DocTimeMax())
 	}
 	if lo, hi = (&Segment{}).Timestamp(); lo != 0 || hi != 0 {
@@ -517,7 +517,7 @@ func TestCVS_NumericFieldLookups(t *testing.T) {
 		}
 	}
 	var docs []uint64
-	ok, err := s.VisitNumericBlocks("price", func(base uint64, d []uint64, _ []int64) error {
+	ok, err := s.VisitNumericBlocks("price", func(_ uint64, d []uint64, _ []int64) error {
 		docs = append(docs, d...)
 		return nil
 	})
@@ -695,7 +695,7 @@ func TestCVS_PersistFieldsFaults(t *testing.T) {
 	n := cvsWriteFaults(t, func(w io.Writer) error {
 		var out bytes.Buffer
 		rv, err := persistFields(fieldsInv, docs, freqs, newCountHashWriter(io.MultiWriter(w, &out)), []uint64{0, 7})
-		if err == nil && rv != uint64(out.Len()-2*fileAddrWidth) {
+		if err == nil && rv != uint64(out.Len()-2*fileAddrWidth) { // #nosec G115 -- the index follows the fields.
 			return fmt.Errorf("fields index at %d of %d bytes", rv, out.Len())
 		}
 		return err
@@ -748,6 +748,7 @@ func TestCVS_TermDvWriterErrors(t *testing.T) {
 	}
 	var out bytes.Buffer
 	kind, start, end, err := newWriter().Write(newCountHashWriter(&out))
+	// #nosec G115 -- bytes.Buffer.Len() is nonnegative.
 	if err != nil || kind != dvKindTerms && kind != dvKindOrdinal || start != 0 || end != uint64(out.Len()) {
 		t.Fatalf("kind %d range %d-%d of %d, err %v", kind, start, end, out.Len(), err)
 	}

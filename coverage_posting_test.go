@@ -48,8 +48,8 @@ func cvpUvarint(v uint64) []byte { return binary.AppendUvarint(nil, v) }
 // cvpStream appends a chunked int stream of chunks (each starting with its
 // flag byte) to data and returns data and the stream offset; bounds adds
 // zero freq/norm bounds per chunk.
-func cvpStream(data []byte, bounds bool, chunks ...[]byte) ([]byte, uint64) {
-	off := uint64(len(data))
+func cvpStream(data []byte, bounds bool, chunks ...[]byte) (out []byte, off uint64) {
+	off = uint64(len(data))
 	data = binary.AppendUvarint(data, uint64(len(chunks)))
 	end := 0
 	for _, c := range chunks {
@@ -84,7 +84,7 @@ type cvpSpec struct {
 }
 
 // cvpIter returns an iterator over a hand-built postings list.
-func cvpIter(t *testing.T, s cvpSpec) *PostingsIterator {
+func cvpIter(t *testing.T, s *cvpSpec) *PostingsIterator {
 	t.Helper()
 	data := []byte{0xee} // a stream offset of 0 means none
 	var fo, lo, oo uint64
@@ -162,10 +162,10 @@ type cvpFailItr struct{}
 
 var errCvp = errors.New("cvp boom")
 
-func (cvpFailItr) Current() ([]byte, uint64) { return []byte("a"), 1 }
-func (cvpFailItr) Next() error               { return errCvp }
-func (cvpFailItr) Seek([]byte) error         { return nil }
-func (cvpFailItr) Close() error              { return nil }
+func (cvpFailItr) Current() (key []byte, val uint64) { return []byte("a"), 1 }
+func (cvpFailItr) Next() error                       { return errCvp }
+func (cvpFailItr) Seek([]byte) error                 { return nil }
+func (cvpFailItr) Close() error                      { return nil }
 func (cvpFailItr) Reset(*vellum.FST, []byte, []byte, vellum.Automaton) error {
 	return nil
 }
@@ -299,10 +299,11 @@ func TestCVP_DictionaryCustomFST(t *testing.T) {
 	}
 
 	dense := make([]uint64, 1)
-	if ok, err := d.OrPostingsDense(nil, nil, []byte("b"), dense); ok || err != nil {
+	ok, err := d.OrPostingsDense(nil, nil, []byte("b"), dense)
+	if ok || err != nil {
 		t.Fatalf("1-hit past dense: %v, %v", ok, err)
 	}
-	if _, err := d.OrPostingsDense(nil, []byte("b"), nil, dense); err == nil {
+	if _, err = d.OrPostingsDense(nil, []byte("b"), nil, dense); err == nil {
 		t.Fatal("bad postings offset ORed")
 	}
 
@@ -351,6 +352,7 @@ func TestCVP_PostingsListReadErrors(t *testing.T) {
 		{"docs truncated", versionCompactPostings, []byte{0xee, 0, 0}, chunkModeV1, "out of bounds"},
 		{"bad roaring", versionCompactPostings, cvpCat([]byte{0xee, 0, 0, 8}, make([]byte, 8)),
 			chunkModeV1, "error loading roaring bitmap"},
+		// #nosec G115 -- a tiny bitmap.
 		{"chunk mode", versionCompactPostings, cvpCat([]byte{0xee, 0, 0, byte(len(bm))}, bm), 5000, "unknown chunk mode"},
 	} {
 		sb := cvpSeg(tc.ver, tc.data)
@@ -392,8 +394,9 @@ func TestCVP_PostingsListAccessors(t *testing.T) {
 	if err != nil || it.ActualBM != nil {
 		t.Fatalf("nil postings iterator %v, %v", it, err)
 	}
-	if p, err := it.Next(); p != nil || err != nil {
-		t.Fatalf("Next on nil postings %v, %v", p, err)
+	next, err := it.Next()
+	if next != nil || err != nil {
+		t.Fatalf("Next on nil postings %v, %v", next, err)
 	}
 
 	one := &PostingsList{docNum1Hit: 3, normBits1Hit: uint64(math.Float32bits(1))}
@@ -442,13 +445,15 @@ func TestCVP_OneHitIterator(t *testing.T) {
 	if n, ok := it.DocNum1Hit(); !ok || n != 7 || it.Count() != 1 {
 		t.Fatalf("DocNum1Hit %d %v count %d", n, ok, it.Count())
 	}
-	if f, has, err := it.skipFreqNormReadHasLocs(); f != 1 || has || err != nil {
+	f, has, err := it.skipFreqNormReadHasLocs()
+	if f != 1 || has || err != nil {
 		t.Fatalf("1-hit skip %d %v %v", f, has, err)
 	}
 	if _, _, _, ok := it.BlockBound(7); ok {
 		t.Fatal("1-hit block bound")
 	}
-	if p, err := it.Advance(8); p != nil || err != nil {
+	p, err := it.Advance(8)
+	if p != nil || err != nil {
 		t.Fatalf("Advance past 1-hit %v, %v", p, err)
 	}
 	if _, ok := it.DocNum1Hit(); ok {
@@ -551,7 +556,7 @@ func TestCVP_IteratorInitErrors(t *testing.T) {
 
 func TestCVP_ReadPostingErrors(t *testing.T) {
 	v6 := versionCompactPostings
-	ok := cvpIter(t, cvpSpec{ver: v6, docs: []uint32{0}, fn: [][]byte{cvpRaw(3, 0)},
+	ok := cvpIter(t, &cvpSpec{ver: v6, docs: []uint32{0}, fn: [][]byte{cvpRaw(3, 0)},
 		loc: [][]byte{cvpRaw(4, 1, 2, 0, 1)}, locs: true})
 	p, err := ok.Next()
 	if err != nil || p.Frequency() != 1 || len(p.Locations()) != 1 {
@@ -576,7 +581,7 @@ func TestCVP_ReadPostingErrors(t *testing.T) {
 		{"slow start", []byte{3, 0}, cvpCat([]byte{12, 0, 0}, cvpOverflow()), "error reading location start"},
 		{"slow end", []byte{3, 0}, cvpCat([]byte{13, 0, 0, 0}, cvpOverflow()), "error reading location end"},
 	} {
-		s := cvpSpec{ver: v6, docs: []uint32{0}, fn: [][]byte{cvpRaw(tc.fn...)}, locs: tc.loc != nil}
+		s := &cvpSpec{ver: v6, docs: []uint32{0}, fn: [][]byte{cvpRaw(tc.fn...)}, locs: tc.loc != nil}
 		if tc.loc != nil {
 			s.loc = [][]byte{cvpRaw(tc.loc...)}
 		}
@@ -595,24 +600,24 @@ func TestCVP_AdvanceErrors(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name string
-		s    cvpSpec
+		s    *cvpSpec
 		to   uint64
 		want string
 	}{
-		{"skipped entry", cvpSpec{ver: v6, docs: []uint32{0, 1}, fn: [][]byte{cvpRaw(cvpOverflow()...)}},
+		{"skipped entry", &cvpSpec{ver: v6, docs: []uint32{0, 1}, fn: [][]byte{cvpRaw(cvpOverflow()...)}},
 			1, "error optimized currChunkNext"},
-		{"skipped locs", cvpSpec{ver: v6, docs: []uint32{0, 1}, fn: [][]byte{cvpRaw(3, 0, 3, 0)},
+		{"skipped locs", &cvpSpec{ver: v6, docs: []uint32{0, 1}, fn: [][]byte{cvpRaw(3, 0, 3, 0)},
 			loc: [][]byte{cvpRaw(cvpOverflow()...)}, locs: true}, 1, "numLocsBytes"},
-		{"skipped locs length", cvpSpec{ver: v6, docs: []uint32{0, 1}, fn: [][]byte{cvpRaw(3, 0, 3, 0)},
+		{"skipped locs length", &cvpSpec{ver: v6, docs: []uint32{0, 1}, fn: [][]byte{cvpRaw(3, 0, 3, 0)},
 			loc: [][]byte{cvpRaw(50, 0)}, locs: true}, 1, "exceeds chunk"},
-		{"no loc chunk", cvpSpec{ver: v6, docs: []uint32{0}, fn: [][]byte{cvpRaw(2, 0)},
+		{"no loc chunk", &cvpSpec{ver: v6, docs: []uint32{0}, fn: [][]byte{cvpRaw(2, 0)},
 			loc: [][]byte{}, locs: true}, 0, "error loading chunk"},
-		{"rank chunk", cvpSpec{ver: v6, docs: []uint32{0, 100}, fn: [][]byte{cvpRaw(2, 0, 2, 0)}},
+		{"rank chunk", &cvpSpec{ver: v6, docs: []uint32{0, 100}, fn: [][]byte{cvpRaw(2, 0, 2, 0)}},
 			100, "error loading chunk"},
-		{"rank skip", cvpSpec{ver: v6, docs: thirtyOne, fn: [][]byte{cvpRaw(2, 0)}}, 30, "skip past end"},
-		{"rank skip locs", cvpSpec{ver: v6, docs: thirtyOne, fn: [][]byte{cvpRaw(bytes.Repeat([]byte{3, 0}, 31)...)},
+		{"rank skip", &cvpSpec{ver: v6, docs: thirtyOne, fn: [][]byte{cvpRaw(2, 0)}}, 30, "skip past end"},
+		{"rank skip locs", &cvpSpec{ver: v6, docs: thirtyOne, fn: [][]byte{cvpRaw(bytes.Repeat([]byte{3, 0}, 31)...)},
 			loc: [][]byte{cvpRaw(cvpOverflow()...)}, locs: true}, 30, "error rank currChunkNext"},
-		{"subset chunk", cvpSpec{ver: v6, docs: []uint32{0, 70}, except: []uint32{0},
+		{"subset chunk", &cvpSpec{ver: v6, docs: []uint32{0, 70}, except: []uint32{0},
 			fn: [][]byte{cvpRaw(2, 0, 2, 0)}}, 0, "error loading chunk"},
 	} {
 		_, err := cvpIter(t, tc.s).Advance(tc.to)
@@ -622,24 +627,24 @@ func TestCVP_AdvanceErrors(t *testing.T) {
 	}
 
 	// Next's sequential path seeking into a missing chunk
-	it := cvpIter(t, cvpSpec{ver: v6, docs: []uint32{0, 1, 70}, except: []uint32{1}, fn: [][]byte{cvpRaw(2, 0, 2, 0)}})
+	it := cvpIter(t, &cvpSpec{ver: v6, docs: []uint32{0, 1, 70}, except: []uint32{1}, fn: [][]byte{cvpRaw(2, 0, 2, 0)}})
 	if p, err := it.Next(); err != nil || p.Number() != 0 {
 		t.Fatalf("first posting %v, %v", p, err)
 	}
 	_, err := it.Next()
 	cvpWantErr(t, err, "error loading chunk")
 
-	it = cvpIter(t, cvpSpec{ver: v6, docs: []uint32{0}, fn: [][]byte{cvpRaw(2, 0)}})
+	it = cvpIter(t, &cvpSpec{ver: v6, docs: []uint32{0}, fn: [][]byte{cvpRaw(2, 0)}})
 	it.postings.chunkSize = 0
 	_, err = it.Next()
 	cvpWantErr(t, err, "invalid zero postings chunk size")
 	cvpWantErr(t, it.currChunkNext(5), "error loading chunk")
 
-	it = cvpIter(t, cvpSpec{ver: v6, docs: []uint32{1, 2}, noFreq: true})
+	it = cvpIter(t, &cvpSpec{ver: v6, docs: []uint32{1, 2}, noFreq: true})
 	if p, err := it.Advance(2); err != nil || p.Number() != 2 {
 		t.Fatalf("Advance(2) %v, %v", p, err)
 	}
-	it = cvpIter(t, cvpSpec{ver: v6, docs: []uint32{1, 2}, noFreq: true})
+	it = cvpIter(t, &cvpSpec{ver: v6, docs: []uint32{1, 2}, noFreq: true})
 	if p, err := it.Advance(100); p != nil || err != nil {
 		t.Fatalf("Advance past the end %v, %v", p, err)
 	}
@@ -664,7 +669,7 @@ func TestCVP_NextBatchErrors(t *testing.T) {
 		{"clean norm", []uint32{0}, nil, cvpCat([]byte{2}, cvpOverflow()), "error reading norm"},
 		{"clean norm bits", []uint32{0}, nil, cvpCat([]byte{2}, cvpUvarint(1<<33)), "exceed uint32"},
 	} {
-		it := cvpIter(t, cvpSpec{ver: v6, docs: tc.docs, except: tc.except, fn: [][]byte{cvpRaw(tc.fn...)}})
+		it := cvpIter(t, &cvpSpec{ver: v6, docs: tc.docs, except: tc.except, fn: [][]byte{cvpRaw(tc.fn...)}})
 		_, err := it.NextBatch(make([]uint64, 4), make([]int, 4), make([]float64, 4))
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("%s: err %v, want %q", tc.name, err, tc.want)
@@ -672,9 +677,10 @@ func TestCVP_NextBatchErrors(t *testing.T) {
 	}
 }
 
-func cvpPosBatch(it *PostingsIterator, size int) (int, []string, []int, error) {
-	return it.NextPosBatch(make([]uint64, size), make([]int, size), make([]float64, size), make([]int, size),
+func cvpPosBatch(it *PostingsIterator, size int) (n int, err error) {
+	n, _, _, err = it.NextPosBatch(make([]uint64, size), make([]int, size), make([]float64, size), make([]int, size),
 		make([]uint64, size), nil, nil)
+	return n, err
 }
 
 func TestCVP_NextPosBatchErrors(t *testing.T) {
@@ -697,17 +703,21 @@ func TestCVP_NextPosBatchErrors(t *testing.T) {
 		{"run stop", []uint32{0, 1, 2}, []byte{3, 0, 3, 0, 3, 0},
 			[]byte{4, 1, 2, 0, 1, 4, 1, 2, 0, 1, 4, 9, 2, 0, 1}, "invalid location"},
 	} {
-		s := cvpSpec{ver: v6, docs: tc.docs, fn: [][]byte{cvpRaw(tc.fn...)}, locs: true}
+		s := &cvpSpec{ver: v6, docs: tc.docs, fn: [][]byte{cvpRaw(tc.fn...)}, locs: true}
 		if tc.loc != nil {
 			s.loc = [][]byte{cvpRaw(tc.loc...)}
 		}
-		_, _, _, err := cvpPosBatch(cvpIter(t, s), 4)
+		n, err := cvpPosBatch(cvpIter(t, s), 4)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("%s: err %v, want %q", tc.name, err, tc.want)
 		}
+		// only the last posting is invalid
+		if want := len(tc.docs) - 1; n != want {
+			t.Fatalf("%s: read %d postings before the error, want %d", tc.name, n, want)
+		}
 	}
 
-	it := cvpIter(t, cvpSpec{ver: v6, docs: []uint32{0, 1, 2}, fn: [][]byte{cvpRaw(2, 0)}, locs: true})
+	it := cvpIter(t, &cvpSpec{ver: v6, docs: []uint32{0, 1, 2}, fn: [][]byte{cvpRaw(2, 0)}, locs: true})
 	it.Actual = cvpPeekable{it.postings.postings.Iterator()}
 	if n, _, _ := it.nextLocRun(3, nil, nil, nil, nil, nil, nil, nil, nil, true); n != 3 {
 		t.Fatalf("nextLocRun read %d over a foreign iterator", n)
@@ -719,8 +729,8 @@ func TestCVP_NextPosBatchErrors(t *testing.T) {
 
 func TestCVP_SplitOffsets(t *testing.T) {
 	v7 := versionSplitOffsets
-	spec := func(off ...byte) cvpSpec {
-		return cvpSpec{ver: v7, docs: []uint32{0, 1}, fn: [][]byte{cvpRaw(2, 0, 3, 0)},
+	spec := func(off ...byte) *cvpSpec {
+		return &cvpSpec{ver: v7, docs: []uint32{0, 1}, fn: [][]byte{cvpRaw(2, 0, 3, 0)},
 			loc: [][]byte{cvpRaw(2, 1, 2)}, off: [][]byte{cvpRaw(off...)}, locs: true}
 	}
 	size := 2
@@ -733,8 +743,11 @@ func TestCVP_SplitOffsets(t *testing.T) {
 		t.Fatalf("locs %v, want [1 1 4]", locs)
 	}
 
-	_, _, _, err = cvpIter(t, spec(9)).NextLocBatch(docs, freqs, norms, ends, nil, nil)
+	n, _, _, err = cvpIter(t, spec(9)).NextLocBatch(docs, freqs, norms, ends, nil, nil)
 	cvpWantErr(t, err, "location offsets record truncated")
+	if n != 2 {
+		t.Fatalf("read %d postings, want 2", n)
+	}
 
 	it := cvpIter(t, spec(4, 0, 1, 0, 1))
 	cvpWantErr(t, it.LoadOffsets(0, []int{1, 2}), "triples")
@@ -743,17 +756,17 @@ func TestCVP_SplitOffsets(t *testing.T) {
 	it.postings.offOffset = 1 << 40
 	cvpWantErr(t, it.LoadOffsets(0, []int{5, 0, 0}), "out of range")
 
-	v6 := cvpIter(t, cvpSpec{ver: versionCompactPostings, docs: []uint32{0}, fn: [][]byte{cvpRaw(2, 0)}, locs: true})
+	v6 := cvpIter(t, &cvpSpec{ver: versionCompactPostings, docs: []uint32{0}, fn: [][]byte{cvpRaw(2, 0)}, locs: true})
 	cvpWantErr(t, v6.LoadOffsets(0, []int{5, 0, 0}), "no separate")
 
-	_, err = cvpIter(t, cvpSpec{ver: v7, docs: []uint32{0}, fn: [][]byte{cvpRaw(3, 0)},
+	_, err = cvpIter(t, &cvpSpec{ver: v7, docs: []uint32{0}, fn: [][]byte{cvpRaw(3, 0)},
 		loc: [][]byte{cvpRaw(0x80)}, locs: true}).Next()
 	cvpWantErr(t, err, "error reading location numLocsBytes")
 }
 
 func TestCVP_SlimRecords(t *testing.T) {
 	slimIt := func(fn []byte, loc []byte) *PostingsIterator {
-		return cvpIter(t, cvpSpec{ver: Version, docs: []uint32{0}, fn: [][]byte{cvpRaw(fn...)},
+		return cvpIter(t, &cvpSpec{ver: Version, docs: []uint32{0}, fn: [][]byte{cvpRaw(fn...)},
 			loc: [][]byte{cvpSlim(loc...)}, locs: true})
 	}
 	p, err := slimIt([]byte{5, 0}, []byte{3, 2}).Next()
@@ -790,7 +803,7 @@ func cvpOwnBatch(it *PostingsIterator, size int) (n int, docs []uint64, norms []
 
 func TestCVP_NextOwnPosBatch(t *testing.T) {
 	own := func(docs []uint32, chunkSize uint64, fn []byte, loc []byte) *PostingsIterator {
-		return cvpIter(t, cvpSpec{ver: Version, docs: docs, chunkSize: chunkSize, fn: [][]byte{cvpRaw(fn...)},
+		return cvpIter(t, &cvpSpec{ver: Version, docs: docs, chunkSize: chunkSize, fn: [][]byte{cvpRaw(fn...)},
 			loc: [][]byte{cvpSlim(loc...)}, locs: true})
 	}
 	// a two byte norm takes the varint path
@@ -799,11 +812,17 @@ func TestCVP_NextOwnPosBatch(t *testing.T) {
 		t.Fatalf("own batch %d %v %v %v", n, norms[:n], ok, err)
 	}
 
-	_, _, _, _, err = cvpOwnBatch(own([]uint32{0}, 0, []byte{3, 0x80}, []byte{1}), 4)
+	n, _, _, ok, err = cvpOwnBatch(own([]uint32{0}, 0, []byte{3, 0x80}, []byte{1}), 4)
 	cvpWantErr(t, err, "error reading frequency or norm")
+	if n != 0 || !ok {
+		t.Fatalf("bad norm: read %d, own %v", n, ok)
+	}
 
-	_, _, _, _, err = cvpOwnBatch(own([]uint32{70}, 0, []byte{2, 0}, nil), 4)
+	n, _, _, ok, err = cvpOwnBatch(own([]uint32{70}, 0, []byte{2, 0}, nil), 4)
 	cvpWantErr(t, err, "error loading chunk")
+	if n != 0 || !ok {
+		t.Fatalf("missing chunk: read %d, own %v", n, ok)
+	}
 
 	// a dense run broken by a bad entry stops after the good ones
 	dense := make([]uint32, 20)

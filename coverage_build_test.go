@@ -79,11 +79,11 @@ func cvbSetVersion(t *testing.T, ver uint32) {
 	t.Cleanup(func() { writeVersion = prev })
 }
 
-// cvbSetParallel makes batches of minDocs documents take the parallel paths,
+// cvbSetParallel makes batches of two or more documents take the parallel paths,
 // with several procs whatever GOMAXPROCS the tests run with.
-func cvbSetParallel(t *testing.T, minDocs int) {
+func cvbSetParallel(t *testing.T) {
 	prev, prevProcs := parallelPostingsMinDocs, runtime.GOMAXPROCS(4)
-	parallelPostingsMinDocs = minDocs
+	parallelPostingsMinDocs = 2
 	t.Cleanup(func() { parallelPostingsMinDocs = prev; runtime.GOMAXPROCS(prevProcs) })
 }
 
@@ -324,7 +324,7 @@ func TestCVB_MergeEmptyStoredSegment(t *testing.T) {
 		t.Fatal(err)
 	}
 	var id string
-	if err := seg.VisitStoredFields(0, func(field string, value []byte) bool {
+	if err := seg.VisitStoredFields(0, func(_ string, value []byte) bool {
 		id = string(value)
 		return true
 	}); err != nil || id != "x" {
@@ -349,8 +349,16 @@ func cvbConvert(docs []segment.Document, w io.Writer, chunkMode uint32, beforePl
 	s.initVisitors()
 	s.normCalc, s.results, s.chunkMode, s.w = encodeNorm, docs, chunkMode, newCountHashWriter(w)
 	s.beforePlace = beforePlace
-	_, _, _, err := s.convert()
-	return err
+	f, _, _, err := s.convert()
+	if err != nil {
+		return err
+	}
+	// the fields index, an address per field, is written last
+	want := uint64(s.w.Count() - len(s.FieldsInv)*fileAddrWidth) // #nosec G115 -- the index is within the output.
+	if f.fieldsIndexOffset != want {
+		return fmt.Errorf("fields index at %d, want %d", f.fieldsIndexOffset, want)
+	}
+	return nil
 }
 
 // cvbSweepWrites is cvbSweep without the closure runs.
@@ -382,7 +390,7 @@ func TestCVB_NewWriteFailures(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cvbSetVersion(t, tc.ver)
 			if tc.parallel {
-				cvbSetParallel(t, 2)
+				cvbSetParallel(t)
 			}
 			docs := cvbDocs("d", 6, true, tc.repeat)
 			docs = append(docs, cvbDocs("t", 3, false, tc.repeat)...)
@@ -405,7 +413,7 @@ func TestCVB_NewChunkModeInvalid(t *testing.T) {
 	for _, parallel := range []bool{false, true} {
 		t.Run(fmt.Sprint(parallel), func(t *testing.T) {
 			if parallel {
-				cvbSetParallel(t, 2)
+				cvbSetParallel(t)
 			}
 			_, _, err := newWithChunkMode(cvbDocs("d", 3, true, false), encodeNorm, 2000, DefaultOptions())
 			if err == nil || !strings.Contains(err.Error(), "unknown chunk mode") {
@@ -574,7 +582,7 @@ func TestCVB_NewInvalidDocuments(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.parallel {
-				cvbSetParallel(t, 2)
+				cvbSetParallel(t)
 			}
 			docs := []segment.Document{tc.doc(0), tc.doc(1)}
 			_, _, err := newWithChunkMode(docs, encodeNorm, defaultChunkMode, DefaultOptions())
@@ -887,7 +895,7 @@ func TestCVB_BuilderBigNorms(t *testing.T) {
 // pass hands back to the serial one, a field repeated within a document or
 // a location naming an undefined field, write the Builder's segment.
 func TestCVB_NewParallelFallbacks(t *testing.T) {
-	cvbSetParallel(t, 2)
+	cvbSetParallel(t)
 	for name, last := range map[string]segment.Document{
 		"repeated": cvbDoc{NewFakeField("_id", "z", true, false, false),
 			NewFakeField("body", "r", true, true, false), NewFakeField("body", "s", true, true, false)},

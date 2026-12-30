@@ -127,11 +127,13 @@ func TestCommands(t *testing.T) {
 		want []string
 	}{
 		{"fields", []string{"fields", path}, []string{"_id 2", "desc 2"}},
-		{"footer", []string{"footer", path}, []string{"Num Docs: 2", "Min Timestamp of Docs: 42", "Max Timestamp of Docs: 42", "CRC:", "Chunk Mode:"}},
+		{"footer", []string{"footer", path},
+			[]string{"Num Docs: 2", "Min Timestamp of Docs: 42", "Max Timestamp of Docs: 42", "CRC:", "Chunk Mode:"}},
 		{"dict", []string{"dict", path, "desc"}, []string{"hello 2", "0x01 1"}},
 		{"explore dict", []string{"explore", path, "_id"}, []string{"a 1", "b 1"}},
 		{"explore postings", []string{"explore", path, "desc", "hello"}, []string{"0 1 ", "1 1 "}},
-		{"explore posting", []string{"explore", path, "desc", "hello", "1"}, []string{"number: 1", "freq: 1", "location 0: pos: 1 start: 0 end: 5"}},
+		{"explore posting", []string{"explore", path, "desc", "hello", "1"},
+			[]string{"number: 1", "freq: 1", "location 0: pos: 1 start: 0 end: 5"}},
 		{"stored", []string{"stored", path, "0"}, []string{"_id 0x61 (a)", "desc 0x68656c6c6f2001 \n"}},
 		{"docvalues", []string{"docvalues", path, "1", "_id", "desc"}, []string{"_id 0x62 (b)", "desc 0x68656c6c6f (hello)"}},
 	} {
@@ -218,7 +220,7 @@ func TestExecuteExit(t *testing.T) {
 		Execute()
 		return
 	}
-	c := exec.Command(os.Args[0], "-test.run=^TestExecuteExit$")
+	c := exec.Command(os.Args[0], "-test.run=^TestExecuteExit$") // #nosec G204 G702 -- reruns this test binary.
 	c.Env = append(os.Environ(), "ICE_CMD_EXIT=1")
 	out, err := c.CombinedOutput()
 	var exitErr *exec.ExitError
