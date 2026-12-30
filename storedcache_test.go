@@ -163,7 +163,7 @@ func TestStoredChunkCacheCoalescesMisses(t *testing.T) {
 	c.init(4)
 	var loads atomic.Int32
 	release := make(chan struct{})
-	load := func() ([]byte, error) { //nolint:unparam // matches getOrLoad's loader signature
+	load := func() ([]byte, error) {
 		loads.Add(1)
 		<-release
 		return []byte("v"), nil
@@ -229,7 +229,7 @@ func TestStoredChunkCacheCoalescesFailedLoad(t *testing.T) {
 	want := errors.New("boom")
 	var loads atomic.Int32
 	release := make(chan struct{})
-	load := func() ([]byte, error) { //nolint:unparam // matches getOrLoad's loader signature
+	load := func() ([]byte, error) {
 		loads.Add(1)
 		<-release
 		return nil, want

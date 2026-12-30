@@ -1247,12 +1247,12 @@ func (i *PostingsIterator) NextLocBatch(docs []uint64, freqs []int, norms []floa
 	if n, fields, locs, err = i.NextPosBatch(docs, freqs, norms, ends, offs, fields, locs); err != nil {
 		return n, fields, locs, err
 	}
-	for k := range n {
-		err = i.LoadOffsets(offs[k], locs[3*lo:3*ends[k]])
+	for k, end := range ends[:n] {
+		err = i.LoadOffsets(offs[k], locs[3*lo:3*end])
 		if err != nil {
 			return n, fields, locs, err
 		}
-		lo = ends[k]
+		lo = end
 	}
 	return n, fields, locs, nil
 }
@@ -1813,7 +1813,7 @@ func (i *PostingsIterator) LoadOffsets(h uint64, locs []int) error {
 	if p := i.postings; p != nil && p.offOffset == 0 && p.sb.footer != nil && p.sb.footer.version >= versionSlimPostings {
 		// no offsets stream: every location starts and ends at 0
 		for j := 0; j < len(locs); j += 3 {
-			locs[j+1], locs[j+2] = 0, 0
+			locs[j+1], locs[j+2] = 0, 0 // #nosec G602 -- len(locs) is a multiple of 3.
 		}
 		return nil
 	}
@@ -1838,7 +1838,7 @@ func (i *PostingsIterator) LoadOffsets(h uint64, locs []int) error {
 			return fmt.Errorf("invalid location offsets")
 		}
 		r.C = c
-		locs[j+1], locs[j+2] = int(start), int(start+l) // #nosec G115 -- checked above.
+		locs[j+1], locs[j+2] = int(start), int(start+l) // #nosec G115 G602 -- checked above.
 	}
 	if r.C != end {
 		i.offLoaded = false

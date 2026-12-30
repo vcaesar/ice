@@ -15,6 +15,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"unicode"
@@ -27,7 +28,10 @@ import (
 	"github.com/vcaesar/ice"
 )
 
-var seg *ice.Segment
+var (
+	seg      *ice.Segment
+	closeSeg = noCloseFunc
+)
 
 const rootArgFilename = 1
 
@@ -42,11 +46,11 @@ var RootCmd = &cobra.Command{
 			return fmt.Errorf("must specify path to file")
 		}
 
-		segInt, _, err := openFromFile(args[0])
+		segInt, closeF, err := openFromFile(args[0])
 		if err != nil {
 			return fmt.Errorf("error opening file: %v", err)
 		}
-		seg = segInt.(*ice.Segment)
+		seg, closeSeg = segInt.(*ice.Segment), closeF
 
 		return nil
 	},
@@ -58,10 +62,19 @@ var RootCmd = &cobra.Command{
 // Execute adds all child commands to the root command sets flags appropriately.
 // This is called by main.main(). It only needs to happen once to the rootCmd.
 func Execute() {
-	if err := RootCmd.Execute(); err != nil {
+	if err := execute(); err != nil {
 		fmt.Println(err)
 		os.Exit(-1)
 	}
+}
+
+// execute runs the root command and closes the segment it opened; cobra skips
+// the PostRun hooks when a command fails.
+func execute() error {
+	err := RootCmd.Execute()
+	err = errors.Join(err, closeSeg())
+	seg, closeSeg = nil, noCloseFunc
+	return err
 }
 
 func printValue(val []byte) string {
