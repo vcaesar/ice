@@ -24,6 +24,18 @@ Current usage:
   - if necessary, walk posting details as we go
   - if location info is desired, consult location bitmap to see if it is there
 
+## compression
+
+Stored fields and compressed doc values use **S2** by default.
+
+To use `minlz`, `snappy`, `zstd` or `lz4`, configure `github.com/vcaesar/ice/compress` once at startup, before opening or writing any index:
+
+```go
+if err := compress.SetAlgorithm("minlz"); err != nil {
+    return err
+}
+```
+
 ## stored fields section
 
 - for each document
@@ -35,7 +47,7 @@ Current usage:
       - field id (uint16)
       - field value start offset in uncompressed data slice (uint64)
       - field value length (uint64)
-      - compress the data slice using snappy
+    - compress the chunk using the [configured codec](#compression)
   - file writing phase:
     - remember the start offset for this document
     - write out meta data length (varint uint64)
@@ -237,7 +249,7 @@ Stored Fields Index is `D#` consecutive 64-bit unsigned integers - offsets, wher
         |                                           |
         |-------------------------------------------|
 
-Stored Fields Data is an arbitrary size record, which consists of metadata and [Snappy](https://github.com/golang/snappy)-compressed data.
+Stored Fields Data uses the [configured codec](#compression).
 
     Stored Fields Data
     |~~~~~~~~|~~~~~~~~|~~~~~~~~...~~~~~~~~|~~~~~~~~...~~~~~~~~|
@@ -247,7 +259,7 @@ Stored Fields Data is an arbitrary size record, which consists of metadata and [
     MDS. Metadata size.
     CDS. Compressed data size.
     MD. Metadata.
-    CD. Snappy-compressed data.
+    CD. Compressed data.
 
 ## Fields
 
@@ -320,10 +332,10 @@ DocValues Index is `F#` pairs of varints, one pair per field. Each pair of varin
     ||~~~~~~~~~~~|~~~~~~~~~~|           |~~~~~~~~~~~~~~|~~~~~~~~~~~~||
     |================================================================|
 
-DocValues is chunked Snappy-compressed values for each document and field.
+Compressed DocValues chunks use the [configured codec](#compression).
 
     [~~~~~~~~~~~~~~~|~~~~~~|~~~~~~~~~|-...-|~~~~~~|~~~~~~~~~|--------------------...-]
-    [ Doc# in Chunk | Doc1 | Offset1 | ... | DocN | OffsetN | SNAPPY COMPRESSED DATA ]
+    [ Doc# in Chunk | Doc1 | Offset1 | ... | DocN | OffsetN |     COMPRESSED DATA    ]
     [~~~~~~~~~~~~~~~|~~~~~~|~~~~~~~~~|-...-|~~~~~~|~~~~~~~~~|--------------------...-]
 
 Last 16 bytes are description of chunks.
