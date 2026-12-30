@@ -207,7 +207,8 @@ func TestNewInterimUint32Range(t *testing.T) {
 	if strconv.IntSize == 32 {
 		t.Skip("int cannot exceed uint32")
 	}
-	const top = math.MaxUint32
+	limit := uint64(math.MaxUint32) // a variable, so that 32-bit targets compile
+	top := int(limit)               // #nosec G115 -- int is 64-bit here.
 	doc := func(repeat bool, loc *FakeLocation, freq int) segment.Document {
 		d := FakeDocument{&FakeField{N: "field", T: []*FakeTerm{{T: "term", F: freq, L: []*FakeLocation{loc}}}}}
 		if repeat {

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
 	segment "github.com/vcaesar/bluge_segment_api"
 
 	"github.com/vcaesar/ice"
@@ -106,7 +107,7 @@ func run(t *testing.T, args ...string) (string, error) {
 	RootCmd.SetArgs(args)
 	RootCmd.SetOut(io.Discard)
 	RootCmd.SetErr(io.Discard)
-	runErr := RootCmd.Execute()
+	runErr := execute()
 	os.Stdout = stdout
 	if err = w.Close(); err != nil {
 		t.Fatal(err)
@@ -187,6 +188,50 @@ func TestCommandErrors(t *testing.T) {
 				t.Fatalf("error = %v, want containing %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// TestExecuteClosesSegment checks that the segment file is released whether
+// the command succeeds or fails, and that a close error is reported.
+func TestExecuteClosesSegment(t *testing.T) {
+	path := writeTestSegment(t)
+	errClose := errors.New("close failed")
+	closed := 0
+	preRun := RootCmd.PersistentPreRunE
+	t.Cleanup(func() { RootCmd.PersistentPreRunE = preRun })
+	RootCmd.PersistentPreRunE = func(c *cobra.Command, args []string) error {
+		if err := preRun(c, args); err != nil {
+			return err
+		}
+		closeF := closeSeg
+		closeSeg = func() error {
+			closed++
+			if err := closeF(); err != nil {
+				t.Errorf("closing segment: %v", err)
+			}
+			return errClose
+		}
+		return nil
+	}
+
+	if _, err := run(t, "fields", path); !errors.Is(err, errClose) {
+		t.Fatalf("error = %v, want %v", err, errClose)
+	}
+	if closed != 1 || seg != nil {
+		t.Fatalf("after success: closed %d times, seg %v", closed, seg)
+	}
+	if _, err := run(t, "dict", path); !errors.Is(err, errClose) || !strings.Contains(err.Error(), "must specify field") {
+		t.Fatalf("error = %v, want both the command and close errors", err)
+	}
+	if closed != 2 || seg != nil {
+		t.Fatalf("after failure: closed %d times, seg %v", closed, seg)
+	}
+	// nothing opened: the previous closer must not run again
+	if _, err := run(t, "fields"); err == nil {
+		t.Fatal("expected an error without a path")
+	}
+	if closed != 2 {
+		t.Fatalf("closed %d times, want 2", closed)
 	}
 }
 

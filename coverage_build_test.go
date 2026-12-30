@@ -21,6 +21,7 @@ import (
 	"io"
 	"math"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -799,7 +800,9 @@ func TestCVB_BuilderArenaFull(t *testing.T) {
 
 func TestCVB_BuilderInvalidDocuments(t *testing.T) {
 	other := func() *FakeField { return &FakeField{N: "o", T: []*FakeTerm{{T: "x", F: 1}}} }
-	big := 1 << 32
+	// variables, so that 32-bit targets compile; those skip the cases using them
+	wide := uint64(1) << 32
+	big, half := int(wide), int(wide/2) // #nosec G115 -- used only if int is 64-bit.
 	for _, tc := range []struct {
 		name string
 		doc  segment.Document
@@ -816,10 +819,13 @@ func TestCVB_BuilderInvalidDocuments(t *testing.T) {
 			&FakeField{N: "a", T: []*FakeTerm{{T: "y", F: -1}, {T: "z", F: 1}}}}, nil},
 		{"rollNegLoc", cvbDoc{&FakeField{N: "a", T: []*FakeTerm{{T: "x", F: 1}}},
 			&FakeField{N: "a", T: []*FakeTerm{{T: "x", F: 2, L: []*FakeLocation{{P: -1}, {P: 1}}}}}}, nil},
-		{"rollBigFreq", cvbDoc{&FakeField{N: "a", T: []*FakeTerm{{T: "x", F: 1 << 31}}},
-			&FakeField{N: "a", T: []*FakeTerm{{T: "x", F: 1 << 31}}}}, errInterimRange},
+		{"rollBigFreq", cvbDoc{&FakeField{N: "a", T: []*FakeTerm{{T: "x", F: half}}},
+			&FakeField{N: "a", T: []*FakeTerm{{T: "x", F: half}}}}, errInterimRange},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.want != nil && strconv.IntSize == 32 {
+				t.Skip("int cannot exceed uint32")
+			}
 			b := NewBuilder(encodeNorm)
 			err := b.Add(tc.doc)
 			if err == nil || (tc.want != nil && !errors.Is(err, tc.want)) {
@@ -836,8 +842,12 @@ func TestCVB_BuilderInvalidDocuments(t *testing.T) {
 }
 
 func TestCVB_BuilderTooManyDocuments(t *testing.T) {
+	if strconv.IntSize == 32 {
+		t.Skip("int cannot exceed uint32")
+	}
 	b := NewBuilder(encodeNorm)
-	b.numDocs = math.MaxUint32 + 1
+	count := uint64(math.MaxUint32) + 1
+	b.numDocs = int(count) // #nosec G115 -- int is 64-bit here.
 	if err := b.Add(cvbDoc{NewFakeField("_id", "a", true, false, false)}); err == nil {
 		t.Fatal("added a document beyond uint32 document numbers")
 	}
