@@ -3,15 +3,17 @@ module github.com/vcaesar/ice
 go 1.26.0
 
 require (
-	github.com/RoaringBitmap/roaring/v2 v2.35.0
+	github.com/RoaringBitmap/roaring/v2 v2.37.0
 	github.com/blevesearch/vellum v1.2.1
 	github.com/klauspost/compress v1.21.0
 	github.com/minio/minlz v1.3.3
 	github.com/pierrec/lz4/v4 v4.2.0
 	github.com/spf13/cobra v1.10.2
-	github.com/vcaesar/bluge_segment_api v1.2.4
+	github.com/vcaesar/bluge_segment_api v1.2.5
 	github.com/zedsearch/mmap-go v1.3.0
 )
+
+replace github.com/blevesearch/vellum => github.com/zedsearch/vellum v1.2.3
 
 require (
 	github.com/bits-and-blooms/bitset v1.30.1 // indirect
@@ -22,5 +24,3 @@ require (
 	github.com/zeebo/xxh3 v1.2.1 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 )
-
-replace github.com/blevesearch/vellum => github.com/zedsearch/vellum v1.2.3
